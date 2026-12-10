@@ -7,6 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Unzip source
+        run: |
+          unzip -q KoraScope-Source.zip -d src
+          find src -maxdepth 3 -name "settings.gradle*"
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - name: Install Android platform
@@ -15,8 +19,16 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - run: gradle assembleDebug --stacktrace
+      - name: Build
+        run: |
+          DIR=$(dirname "$(find src -maxdepth 3 -name 'settings.gradle*' | head -1)")
+          echo "Project dir: $DIR"
+          cd "$DIR"
+          gradle assembleDebug --stacktrace
+          cd -
+          mkdir -p out
+          cp "$DIR"/app/build/outputs/apk/debug/*.apk out/
       - uses: actions/upload-artifact@v4
         with:
           name: KoraScope-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: out/*.apk
