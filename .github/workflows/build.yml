@@ -1,45 +1,100 @@
 
 name: Build KoraScope APK
+
 on:
-  push:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Unzip source
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Find source ZIP
+        id: source
+        shell: bash
         run: |
-          mkdir -p src
-          if [ -f KoraScope-Source.zip ]; then
-            ZIP="KoraScope-Source.zip"
-          elif [ -f KoraScope-Source-Redesigned.zip ]; then
-            ZIP="KoraScope-Source-Redesigned.zip"
-          else
-            echo "Source ZIP not found"
+          set -e
+          ZIP=""
+
+          for FILE in \
+            "KoraScope-Source.zip" \
+            "KoraScope-Source-Redesigned.zip" \
+            "KoraScope-Source-Redesigned-Unique-Package.zip" \
+            "KORASCOPE_SOURCE.zip"
+          do
+            if [ -f "$FILE" ]; then
+              ZIP="$FILE"
+              break
+            fi
+          done
+
+          if [ -z "$ZIP" ]; then
+            echo "Source ZIP not found!"
             ls -la
             exit 1
           fi
-          unzip -q "$ZIP" -d src
-          find src -maxdepth 4 -name "settings.gradle*"
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - name: Install Android platform
+
+          echo "Found source: $ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Extract source
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.9' }
-      - name: Build
+          mkdir -p src
+          unzip -q "${{ steps.source.outputs.zip }}" -d src
+          echo "Extracted source files:"
+          ls -la src
+
+      - name: Locate Android project
+        id: project
+        shell: bash
         run: |
-          DIR=$(dirname "$(find src -maxdepth 4 -name 'settings.gradle*' | head -1)")
-          echo "Project dir: $DIR"
-          cd "$DIR"
-          gradle assembleDebug --stacktrace
-          cd -
-          mkdir -p out
-          cp "$DIR"/app/build/outputs/apk/debug/*.apk out/
-      - uses: actions/upload-artifact@v4
+          set -e
+          GRADLE_FILE=$(find src -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "Gradle settings file not found!"
+            find src -maxdepth 4 -type f | head -n 100
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLE_FILE")
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project: $PROJECT_DIR"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          name: KoraScope-debug
-          path: out/*.apk
+          gradle-version: '8.9'
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        run: |
+          chmod +x gradlew 2>/dev/null || true
+          if [ -f gradlew ]; then
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KoraScope-APK
+          path: |
+            ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
